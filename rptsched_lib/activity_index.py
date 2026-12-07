@@ -82,8 +82,7 @@ def _cached_hist_file_entries(hist_path: Path, cache):
             for row in cached["entries"]
         ]
 
-    raw_lines = hist_log.filter_raw_lines(hist_log._read_lines(hist_path))
-    decoded_text = hist_log.decode(raw_lines)
+    decoded_text = hist_log.decoded_text_from_file(hist_path)
     entries = hist_log.parse_decoded_records(decoded_text)
     cache["hist_log"][key] = {
         "mtime": mtime,

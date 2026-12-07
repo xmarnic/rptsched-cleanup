@@ -231,6 +231,18 @@ execute/restore time, not detect time.
   equivalent real-data integration suite — only unit-level CLI tests
   against synthetic fixtures — worth adding if this dataset changes
   enough to matter.
+- `mock-data-decoded/` — a dev mirror produced on the prod server by
+  `make_mock_data_decoded_archive.sh` (repo root), which runs the
+  filter + `logprint | translate` decode there and ships `Logs/Hist/` as
+  `*.hist.decoded` plain text (36-month window, matching `--years 3`).
+  Gitignored — never commit it. This is the mirror that makes full
+  local detection possible with no Symphony binaries: `hist_log.py`
+  reads `.decoded` files verbatim (see
+  `docs/superpowers/specs/2026-12-07-decoded-hist-mirror-design.md`), so
+  `quarantine_stale_templates.py --unicorn-root ./mock-data-decoded
+  --report` runs end-to-end locally. `mock-data/` (raw format, from
+  `make_mock_data_archive.sh`) is retained separately as the reference
+  corpus for possible future raw-format parsing.
 
 ## Specs
 

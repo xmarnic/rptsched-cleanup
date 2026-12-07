@@ -40,7 +40,11 @@ def find_hist_files(logs_hist_dir, since=None):
     logs_hist_dir = Path(logs_hist_dir)
     since_month = since.strftime("%Y%m") if since is not None else None
 
-    files = list(logs_hist_dir.glob("*.hist")) + list(logs_hist_dir.glob("*.hist.Z"))
+    files = (
+        list(logs_hist_dir.glob("*.hist"))
+        + list(logs_hist_dir.glob("*.hist.Z"))
+        + list(logs_hist_dir.glob("*.hist.decoded"))
+    )
     if since_month is not None:
         files = [f for f in files if (_file_month(f) or "") >= since_month]
     return sorted(files)
@@ -62,7 +66,10 @@ def decode(raw_lines):
     pipeline and return the decoded text. Both are Symphony-specific
     utilities that only exist on the production server -- not available
     in this dev environment, so this function can't be exercised locally
-    beyond mocking subprocess.run.
+    beyond mocking subprocess.run. Dev mirrors sidestep this entirely:
+    make_mock_data_decoded_archive.sh runs this same pipeline on the
+    server and ships *.hist.decoded files, which decoded_text_from_file
+    reads without any subprocess.
     """
     if not raw_lines:
         return ""
@@ -183,17 +190,33 @@ def parse_decoded_records(text):
     return entries
 
 
+def decoded_text_from_file(hist_path):
+    """
+    Return the logprint | translate output for one hist file, however
+    it's stored. Pre-decoded mirror files (*.hist.decoded, produced on
+    the server by make_mock_data_decoded_archive.sh -- see
+    docs/superpowers/specs/2026-12-07-decoded-hist-mirror-design.md) are
+    read verbatim, with no subprocess, so detection can run on machines
+    without Symphony's binaries. Raw files (*.hist, *.hist.Z) go through
+    the live filter+decode pipeline, as on production.
+    """
+    hist_path = Path(hist_path)
+    if hist_path.suffix == ".decoded":
+        return hist_path.read_text(errors="replace")
+    return decode(filter_raw_lines(_read_lines(hist_path)))
+
+
 def scan_hist_logs(logs_hist_dir, since=None):
     """
-    Scan Logs/Hist/*.hist and *.hist.Z for Create Scheduled Report and
-    Remove Finished Report activity. Returns
+    Scan Logs/Hist for Create Scheduled Report and Remove Finished
+    Report activity -- raw *.hist/*.hist.Z and/or pre-decoded
+    *.hist.decoded files. Returns
     {(report_source, description, owner): most_recent_timestamp}, limited
     to entries at or after `since` when given.
     """
     index = {}
     for hist_path in find_hist_files(logs_hist_dir, since=since):
-        raw_lines = filter_raw_lines(_read_lines(hist_path))
-        decoded_text = decode(raw_lines)
+        decoded_text = decoded_text_from_file(hist_path)
         for entry in parse_decoded_records(decoded_text):
             if since is not None and entry.timestamp < since:
                 continue

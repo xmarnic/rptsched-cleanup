@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from rptsched_lib import hist_log
 from rptsched_lib.hist_log import (
     _read_lines,
     decode,
@@ -41,6 +42,67 @@ class TestFilterRawLines(unittest.TestCase):
 
     def test_empty_input_returns_empty(self):
         self.assertEqual(filter_raw_lines([]), [])
+
+
+    def test_finds_decoded_files(self):
+        # *.hist.decoded is the pre-decoded mirror format shipped by
+        # make_mock_data_decoded_archive.sh (compression suffix
+        # normalized away), per
+        # docs/superpowers/specs/2026-12-07-decoded-hist-mirror-design.md.
+        with TemporaryDirectory() as tmp:
+            logs_dir = Path(tmp)
+            (logs_dir / "202608.hist.decoded").write_text("")
+            (logs_dir / "20260831.hist.decoded").write_text("")
+            (logs_dir / "202608.hist").write_text("")
+
+            files = find_hist_files(logs_dir)
+
+            self.assertEqual(
+                {f.name for f in files},
+                {"202608.hist.decoded", "20260831.hist.decoded", "202608.hist"},
+            )
+
+    def test_since_filters_decoded_files_by_filename(self):
+        with TemporaryDirectory() as tmp:
+            logs_dir = Path(tmp)
+            (logs_dir / "201406.hist.decoded").write_text("")
+            (logs_dir / "202608.hist.decoded").write_text("")
+
+            files = find_hist_files(logs_dir, since=datetime(2026, 1, 1))
+
+            self.assertEqual({f.name for f in files}, {"202608.hist.decoded"})
+
+
+class TestDecodedTextFromFile(unittest.TestCase):
+    def test_decoded_file_read_verbatim_with_zero_subprocess(self):
+        # The property that lets dev machines without logprint/translate
+        # run detection at all -- assert it explicitly.
+        content = ".report\n\ntitle\n\n.end\n\nsome decoded text\n"
+        with TemporaryDirectory() as tmp:
+            hist_path = Path(tmp) / "202608.hist.decoded"
+            hist_path.write_text(content)
+
+            with patch("rptsched_lib.hist_log.subprocess.run") as mock_run:
+                result = hist_log.decoded_text_from_file(hist_path)
+
+        mock_run.assert_not_called()
+        self.assertEqual(result, content)
+
+    def test_raw_file_goes_through_filter_and_decode(self):
+        with TemporaryDirectory() as tmp:
+            hist_path = Path(tmp) / "202608.hist"
+            hist_path.write_text("raw\n")
+
+            with patch(
+                "rptsched_lib.hist_log._read_lines", return_value=["^S08ge...", "noise"]
+            ) as mock_read, patch(
+                "rptsched_lib.hist_log.decode", return_value="DECODED\n"
+            ) as mock_decode:
+                result = hist_log.decoded_text_from_file(hist_path)
+
+        mock_read.assert_called_once()
+        mock_decode.assert_called_once_with(["^S08ge..."])
+        self.assertEqual(result, "DECODED\n")
 
 
 class TestFindHistFiles(unittest.TestCase):
@@ -253,6 +315,39 @@ class TestScanHistLogs(unittest.TestCase):
         self.assertEqual(
             index,
             {("illholdlist", "My Report", "CAMPBIBMGR"): datetime(2026, 8, 31, 8, 0, 0)},
+        )
+
+
+    def test_builds_index_from_decoded_file_with_zero_subprocess(self):
+        # End-to-end through scan_hist_logs on a real-format .decoded
+        # file (banner + a usage record), proving the mirror path needs
+        # no logprint/translate at any point.
+        decoded_text = (
+            ".report\n"
+            ".title\n"
+            "Log Listing\n"
+            "Produced Monday, December 7, 2026 at 11:05 AM\n"
+            "\n\n"
+            ".end\n"
+            "\n"
+            "12/7/2026,07:35:56 Station: 0075 Request: Sequence #: 71 Command: Create Scheduled Report\n"
+            "station login user access:06CIRC  station library:CARB  station login clearance:NONE  "
+            "station user's user ID:CARBCIRCMGR  station:PCGUI-DISP  schedule id:lepc  "
+            "name of run script:wyldillship  scheduled report name:ILL Shipping Label  "
+            "frequency that the report will run:a  Max length of transaction response:3000000  \n"
+            "\n"
+        )
+        with TemporaryDirectory() as tmp:
+            logs_dir = Path(tmp)
+            (logs_dir / "202612.hist.decoded").write_text(decoded_text)
+
+            with patch("rptsched_lib.hist_log.subprocess.run") as mock_run:
+                index = scan_hist_logs(logs_dir)
+
+        mock_run.assert_not_called()
+        self.assertEqual(
+            index,
+            {("wyldillship", "ILL Shipping Label", "CARBCIRCMGR"): datetime(2026, 12, 7, 7, 35, 56)},
         )
 
 
