@@ -18,3 +18,6 @@ stale-template-report.txt
 analysis/*.csv
 analysis/summary.md
 analysis/quarantine-report-*.txt
+make_mock_data_archive.sh
+make_mock_data_decoded_archive.sh
+execute_stale_plan.sh
